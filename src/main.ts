@@ -71,6 +71,15 @@ function syncAddressBar(): void {
   }
 }
 
+async function syncMaximizeIcon(): Promise<void> {
+  const maximized = await appWindow.isMaximized();
+  btnMaximize.title = maximized ? "Restore" : "Maximize";
+  btnMaximize.setAttribute("aria-label", maximized ? "Restore window" : "Maximize window");
+  btnMaximize.innerHTML = maximized
+    ? '<svg viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M3.5 3.5V1.5h7v7h-2" stroke="currentColor" stroke-width="1.1"/><rect x="1.5" y="3.5" width="7" height="7" stroke="currentColor" stroke-width="1.1"/></svg>'
+    : '<svg viewBox="0 0 12 12" fill="none" aria-hidden="true"><rect x="1.5" y="1.5" width="9" height="9" stroke="currentColor" stroke-width="1.1"/></svg>';
+}
+
 async function handleCreateTab(url?: string): Promise<void> {
   const created = await invoke<TabInfo>("create_tab", { url: url ?? null });
   tabs.push(created);
@@ -99,7 +108,9 @@ async function handleCloseTab(tabId: string): Promise<void> {
   }
 
   if (tabs.length === 0) {
-    await handleCreateTab();
+    activeTabId = null;
+    renderTabs();
+    syncAddressBar();
     return;
   }
 
@@ -109,8 +120,10 @@ async function handleCloseTab(tabId: string): Promise<void> {
 }
 
 async function handleNavigate(input: string): Promise<void> {
-  if (!activeTabId) {
+  if (tabs.length === 0 || !activeTabId) {
     await handleCreateTab(input);
+    addressInputEl.blur();
+    syncAddressBar();
     return;
   }
   const updated = await invoke<TabInfo>("navigate_to", { input });
@@ -132,8 +145,9 @@ btnMinimize.addEventListener("click", () => {
   void appWindow.minimize();
 });
 
-btnMaximize.addEventListener("click", () => {
-  void appWindow.toggleMaximize();
+btnMaximize.addEventListener("click", async () => {
+  await appWindow.toggleMaximize();
+  await syncMaximizeIcon();
 });
 
 btnBack.addEventListener("click", () => {
@@ -197,7 +211,12 @@ async function bootstrap(): Promise<void> {
     }
   });
 
-  await handleCreateTab();
+  await appWindow.onResized(() => {
+    void syncMaximizeIcon();
+  });
+
+  await syncMaximizeIcon();
+  await handleCreateTab("https://www.google.com");
 }
 
 void bootstrap();

@@ -2,8 +2,8 @@ use serde::Serialize;
 use std::collections::HashMap;
 use std::sync::Mutex;
 use tauri::{
-    webview::PageLoadEvent, AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, Rect,
-    State, Url, WebviewBuilder, WebviewUrl, Window, WindowEvent,
+    webview::PageLoadEvent, AppHandle, Emitter, LogicalPosition, LogicalSize, Manager,
+    PhysicalSize, Rect, State, Url, WebviewBuilder, WebviewUrl, Window, WindowEvent,
 };
 
 const TOOLBAR_HEIGHT: f64 = 44.0;
@@ -78,9 +78,11 @@ fn display_title_from_url(url: &Url) -> String {
         .unwrap_or_else(|| "New Tab".to_string())
 }
 
-fn content_bounds(window: &Window) -> Result<(LogicalPosition<f64>, LogicalSize<f64>), String> {
+fn content_bounds_for_size(
+    window: &Window,
+    physical: PhysicalSize<u32>,
+) -> Result<(LogicalPosition<f64>, LogicalSize<f64>), String> {
     let scale = window.scale_factor().map_err(|e| e.to_string())?;
-    let physical = window.inner_size().map_err(|e| e.to_string())?;
     let logical = physical.to_logical::<f64>(scale);
     let width = logical.width.max(1.0);
     let height = (logical.height - TOOLBAR_HEIGHT).max(1.0);
@@ -90,7 +92,12 @@ fn content_bounds(window: &Window) -> Result<(LogicalPosition<f64>, LogicalSize<
     ))
 }
 
-fn resize_active_webview(app: &AppHandle, window: &Window) {
+fn content_bounds(window: &Window) -> Result<(LogicalPosition<f64>, LogicalSize<f64>), String> {
+    let physical = window.inner_size().map_err(|e| e.to_string())?;
+    content_bounds_for_size(window, physical)
+}
+
+fn resize_active_webview(app: &AppHandle, window: &Window, physical: PhysicalSize<u32>) {
     let state = app.state::<BrowserState>();
     let active_id = match state.active_tab_id.lock() {
         Ok(guard) => guard.clone(),
@@ -99,7 +106,7 @@ fn resize_active_webview(app: &AppHandle, window: &Window) {
 
     if let Some(tab_id) = active_id {
         if let Some(webview) = app.get_webview(&tab_id) {
-            if let Ok((pos, size)) = content_bounds(window) {
+            if let Ok((pos, size)) = content_bounds_for_size(window, physical) {
                 let _ = webview.set_bounds(Rect {
                     position: pos.into(),
                     size: size.into(),
@@ -168,9 +175,15 @@ fn create_tab(
             }
         });
 
-    window
+    let child = window
         .add_child(builder, pos, size)
         .map_err(|e| format!("Failed to create child webview: {e}"))?;
+    let _ = child.set_bounds(Rect {
+        position: pos.into(),
+        size: size.into(),
+    });
+    let _ = child.show();
+    let _ = child.set_focus();
 
     let info = TabInfo {
         id: tab_id.clone(),
@@ -294,6 +307,7 @@ fn close_tab(
                 });
             }
             let _ = wv.show();
+            let _ = wv.set_focus();
         }
     }
 
@@ -391,8 +405,8 @@ pub fn run() {
         .manage(BrowserState::default())
         .on_window_event(|window, event| {
             if window.label() == "main" {
-                if let WindowEvent::Resized(_) = event {
-                    resize_active_webview(window.app_handle(), window);
+                if let WindowEvent::Resized(size) = event {
+                    resize_active_webview(window.app_handle(), window, *size);
                 }
             }
         })
