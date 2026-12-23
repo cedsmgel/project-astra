@@ -117,7 +117,7 @@ fn resize_active_webview(app: &AppHandle, window: &Window, physical: PhysicalSiz
 }
 
 #[tauri::command]
-fn create_tab(
+async fn create_tab(
     app: AppHandle,
     state: State<'_, BrowserState>,
     url: Option<String>,
@@ -215,7 +215,7 @@ fn create_tab(
 }
 
 #[tauri::command]
-fn switch_tab(
+async fn switch_tab(
     app: AppHandle,
     state: State<'_, BrowserState>,
     tab_id: String,
@@ -264,7 +264,7 @@ fn switch_tab(
 }
 
 #[tauri::command]
-fn close_tab(
+async fn close_tab(
     app: AppHandle,
     state: State<'_, BrowserState>,
     tab_id: String,
@@ -315,7 +315,7 @@ fn close_tab(
 }
 
 #[tauri::command]
-fn navigate_to(
+async fn navigate_to(
     app: AppHandle,
     state: State<'_, BrowserState>,
     input: String,
@@ -355,7 +355,7 @@ fn navigate_to(
 }
 
 #[tauri::command]
-fn go_back(app: AppHandle, state: State<'_, BrowserState>) -> Result<(), String> {
+async fn go_back(app: AppHandle, state: State<'_, BrowserState>) -> Result<(), String> {
     let active_id = state
         .active_tab_id
         .lock()
@@ -370,7 +370,7 @@ fn go_back(app: AppHandle, state: State<'_, BrowserState>) -> Result<(), String>
 }
 
 #[tauri::command]
-fn go_forward(app: AppHandle, state: State<'_, BrowserState>) -> Result<(), String> {
+async fn go_forward(app: AppHandle, state: State<'_, BrowserState>) -> Result<(), String> {
     let active_id = state
         .active_tab_id
         .lock()
@@ -385,7 +385,7 @@ fn go_forward(app: AppHandle, state: State<'_, BrowserState>) -> Result<(), Stri
 }
 
 #[tauri::command]
-fn reload_tab(app: AppHandle, state: State<'_, BrowserState>) -> Result<(), String> {
+async fn reload_tab(app: AppHandle, state: State<'_, BrowserState>) -> Result<(), String> {
     let active_id = state
         .active_tab_id
         .lock()
