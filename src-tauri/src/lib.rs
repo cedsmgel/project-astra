@@ -2,12 +2,66 @@ use serde::Serialize;
 use std::collections::HashMap;
 use std::sync::Mutex;
 use tauri::{
-    webview::PageLoadEvent, AppHandle, Emitter, LogicalPosition, LogicalSize, Manager,
-    PhysicalSize, Rect, State, Url, WebviewBuilder, WebviewUrl, Window, WindowEvent,
+    webview::{NewWindowResponse, PageLoadEvent},
+    AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, PhysicalSize, Rect, State, Url,
+    WebviewBuilder, WebviewUrl, Window, WindowEvent,
 };
 
 const TOOLBAR_HEIGHT: f64 = 44.0;
 const DEFAULT_HOME_URL: &str = "https://www.google.com";
+const CHROME_USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+
+const CHILD_SHORTCUT_SCRIPT: &str = r#"
+(function () {
+  if (window.__astraShortcutsInstalled) return;
+  window.__astraShortcutsInstalled = true;
+
+  function trigger(cmd) {
+    const prev = document.title;
+    document.title = "__ASTRA_CMD__:" + cmd + ":" + Date.now();
+    document.title = prev;
+  }
+
+  window.addEventListener(
+    "keydown",
+    function (e) {
+      const key = e.key ? e.key.toLowerCase() : "";
+      const ctrl = e.ctrlKey && !e.altKey && !e.metaKey;
+
+      if (ctrl && key === "t") {
+        e.preventDefault();
+        e.stopPropagation();
+        trigger("new-tab");
+      } else if (ctrl && key === "w") {
+        e.preventDefault();
+        e.stopPropagation();
+        trigger("close-tab");
+      } else if (ctrl && key === "l") {
+        e.preventDefault();
+        e.stopPropagation();
+        trigger("focus-address-bar");
+      } else if ((ctrl && key === "r") || e.key === "F5") {
+        e.preventDefault();
+        e.stopPropagation();
+        trigger("reload-tab");
+      } else if (e.ctrlKey && e.key === "Tab") {
+        e.preventDefault();
+        e.stopPropagation();
+        trigger(e.shiftKey ? "prev-tab" : "next-tab");
+      } else if (e.altKey && !e.ctrlKey && e.key === "ArrowLeft") {
+        e.preventDefault();
+        e.stopPropagation();
+        window.history.back();
+      } else if (e.altKey && !e.ctrlKey && e.key === "ArrowRight") {
+        e.preventDefault();
+        e.stopPropagation();
+        window.history.forward();
+      }
+    },
+    true
+  );
+})();
+"#;
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -147,28 +201,83 @@ async fn create_tab(
     }
 
     let (pos, size) = content_bounds(&window)?;
-    let app_handle = app.clone();
-    let event_tab_id = tab_id.clone();
+    let app_for_load = app.clone();
+    let app_for_new_window = app.clone();
+    let app_for_title = app.clone();
+    let load_tab_id = tab_id.clone();
+    let title_tab_id = tab_id.clone();
 
     let builder = WebviewBuilder::new(&tab_id, WebviewUrl::External(target_url.clone()))
-        .on_page_load(move |webview, payload| {
-            if matches!(payload.event(), PageLoadEvent::Finished) {
-                let current_url = payload.url().to_string();
-                let derived_title = display_title_from_url(payload.url());
-                let browser_state = app_handle.state::<BrowserState>();
-                if let Ok(mut tabs) = browser_state.tabs.lock() {
-                    if let Some(record) = tabs.get_mut(&event_tab_id) {
-                        record.url = current_url.clone();
-                        record.title = derived_title.clone();
+        .user_agent(CHROME_USER_AGENT)
+        .initialization_script(CHILD_SHORTCUT_SCRIPT)
+        .on_new_window(move |url, _features| {
+            let _ = app_for_new_window.emit_to("main", "open-url-in-new-tab", url.to_string());
+            NewWindowResponse::Deny
+        })
+        .on_document_title_changed(move |_webview, new_title| {
+            if let Some(rest) = new_title.strip_prefix("__ASTRA_CMD__:") {
+                let cmd = rest.split(':').next().unwrap_or("");
+                if cmd == "focus-address-bar" {
+                    if let Some(main_wv) = app_for_title.get_webview("main") {
+                        let _ = main_wv.set_focus();
                     }
                 }
-                let _ = app_handle.emit_to(
+                let _ = app_for_title.emit_to("main", "shortcut-triggered", cmd);
+                return;
+            }
+
+            let trimmed = new_title.trim();
+            if trimmed.is_empty() {
+                return;
+            }
+            let browser_state = app_for_title.state::<BrowserState>();
+            let current_url = if let Ok(mut tabs) = browser_state.tabs.lock() {
+                if let Some(record) = tabs.get_mut(&title_tab_id) {
+                    record.title = trimmed.to_string();
+                    Some(record.url.clone())
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+            if let Some(url) = current_url {
+                let _ = app_for_title.emit_to(
                     "main",
                     "tab-updated",
                     TabInfo {
-                        id: event_tab_id.clone(),
+                        id: title_tab_id.clone(),
+                        url,
+                        title: trimmed.to_string(),
+                    },
+                );
+            }
+        })
+        .on_page_load(move |webview, payload| {
+            if matches!(payload.event(), PageLoadEvent::Finished) {
+                let current_url = payload.url().to_string();
+                let fallback_title = display_title_from_url(payload.url());
+                let browser_state = app_for_load.state::<BrowserState>();
+                let resolved_title = if let Ok(mut tabs) = browser_state.tabs.lock() {
+                    if let Some(record) = tabs.get_mut(&load_tab_id) {
+                        record.url = current_url.clone();
+                        if record.title.is_empty() {
+                            record.title = fallback_title.clone();
+                        }
+                        record.title.clone()
+                    } else {
+                        fallback_title
+                    }
+                } else {
+                    fallback_title
+                };
+                let _ = app_for_load.emit_to(
+                    "main",
+                    "tab-updated",
+                    TabInfo {
+                        id: load_tab_id.clone(),
                         url: current_url,
-                        title: derived_title,
+                        title: resolved_title,
                     },
                 );
                 let _ = webview.set_focus();

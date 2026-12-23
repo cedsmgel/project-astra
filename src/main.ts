@@ -178,22 +178,67 @@ addressInputEl.addEventListener("focus", () => {
   addressInputEl.select();
 });
 
+function cycleTab(direction: 1 | -1): void {
+  if (tabs.length <= 1 || !activeTabId) return;
+  const idx = tabs.findIndex((t) => t.id === activeTabId);
+  if (idx === -1) return;
+  const nextIdx = (idx + direction + tabs.length) % tabs.length;
+  void handleSwitchTab(tabs[nextIdx].id);
+}
+
+function handleShortcut(cmd: string): void {
+  switch (cmd) {
+    case "new-tab":
+      void handleCreateTab();
+      break;
+    case "close-tab":
+      if (activeTabId) {
+        void handleCloseTab(activeTabId);
+      }
+      break;
+    case "focus-address-bar":
+      addressInputEl.focus();
+      addressInputEl.select();
+      break;
+    case "reload-tab":
+      void invoke("reload_tab");
+      break;
+    case "next-tab":
+      cycleTab(1);
+      break;
+    case "prev-tab":
+      cycleTab(-1);
+      break;
+  }
+}
+
 window.addEventListener("keydown", (event) => {
-  if (event.ctrlKey && event.key.toLowerCase() === "t") {
+  const key = event.key.toLowerCase();
+  if (event.ctrlKey && !event.altKey && key === "t") {
     event.preventDefault();
-    void handleCreateTab();
-  } else if (event.ctrlKey && event.key.toLowerCase() === "w") {
+    handleShortcut("new-tab");
+  } else if (event.ctrlKey && !event.altKey && key === "w") {
     event.preventDefault();
-    if (activeTabId) {
-      void handleCloseTab(activeTabId);
-    }
-  } else if (event.ctrlKey && event.key.toLowerCase() === "l") {
+    handleShortcut("close-tab");
+  } else if (event.ctrlKey && !event.altKey && key === "l") {
     event.preventDefault();
-    addressInputEl.focus();
-    addressInputEl.select();
-  } else if ((event.ctrlKey && event.key.toLowerCase() === "r") || event.key === "F5") {
+    handleShortcut("focus-address-bar");
+  } else if ((event.ctrlKey && !event.altKey && key === "r") || event.key === "F5") {
     event.preventDefault();
-    void invoke("reload_tab");
+    handleShortcut("reload-tab");
+  } else if (event.ctrlKey && event.key === "Tab") {
+    event.preventDefault();
+    handleShortcut(event.shiftKey ? "prev-tab" : "next-tab");
+  } else if (event.altKey && !event.ctrlKey && event.key === "ArrowLeft") {
+    event.preventDefault();
+    void invoke("go_back");
+  } else if (event.altKey && !event.ctrlKey && event.key === "ArrowRight") {
+    event.preventDefault();
+    void invoke("go_forward");
+  } else if (event.key === "Escape" && document.activeElement === addressInputEl) {
+    event.preventDefault();
+    addressInputEl.blur();
+    syncAddressBar();
   }
 });
 
@@ -209,6 +254,16 @@ async function bootstrap(): Promise<void> {
         syncAddressBar();
       }
     }
+  });
+
+  await listen<string>("open-url-in-new-tab", (event) => {
+    if (event.payload) {
+      void handleCreateTab(event.payload);
+    }
+  });
+
+  await listen<string>("shortcut-triggered", (event) => {
+    handleShortcut(event.payload);
   });
 
   await appWindow.onResized(() => {
